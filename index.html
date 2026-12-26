@@ -354,15 +354,6 @@ header .role {
   background: var(--surface);
 }
 
-/* Citation mini-boxes */
-.stats-mini { display: flex; gap: 6px; }
-.mini-box {
-  flex: 1; background: var(--surface); border-radius: 6px;
-  padding: 0.55rem 0.5rem; text-align: center;
-}
-.mini-val { font-size: 1.2rem; font-weight: 600; color: var(--text); line-height: 1; }
-.mini-lbl { font-size: 0.58rem; font-weight: 500; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); margin-top: 2px; }
-
 /* Keyword tags */
 .kw-tag {
   display: inline-block;
@@ -480,15 +471,10 @@ footer a:hover { color: var(--accent); border-color: var(--accent); }
         </div>
       </div>
 
-      <!-- Citation metrics (OpenAlex) -->
+      <!-- Citations: link only. OpenAlex/Crossref credit one 2013 paper with ~800 citations that are not its own. -->
       <div class="sb-section">
-        <div class="sb-title">Citation metrics</div>
-        <div class="stats-mini" id="citationStats">
-          <div class="mini-box"><div class="mini-val" id="hindex">—</div><div class="mini-lbl">h-index</div></div>
-          <div class="mini-box"><div class="mini-val" id="totalCites">—</div><div class="mini-lbl">Citations</div></div>
-          <div class="mini-box"><div class="mini-val" id="i10index">—</div><div class="mini-lbl">i10-index</div></div>
-        </div>
-        <div id="citesNote" style="font-size:0.64rem;color:var(--muted);margin-top:6px">Via OpenAlex</div>
+        <div class="sb-title">Citations</div>
+        <a href="https://scholar.google.com/citations?user=AxG8_toAAAAJ" target="_blank" rel="noopener" style="font-size:0.78rem;color:var(--accent);text-decoration:none;border-bottom:1px solid var(--border)">Google Scholar profile ↗</a>
       </div>
 
       <!-- Top journals -->
@@ -953,34 +939,21 @@ function renderCountries() {
 }
 
 /* ─────────────────────────────────────────────
-   CITATIONS + H-INDEX — via OpenAlex public API
+   RESEARCH TOPICS — via OpenAlex public API
    Using the verified author ID directly to avoid
    ambiguous ORCID matches across multiple profiles.
 ───────────────────────────────────────────── */
 const OPENALEX_ID = 'A5100626637';
 
-async function fetchCitations() {
+async function fetchTopics() {
   try {
     const url = `https://api.openalex.org/authors/${OPENALEX_ID}`;
     const r   = await fetch(url, { headers: { Accept: 'application/json' } });
     if (!r.ok) return;
     const author = await r.json();
-    const cites  = author.cited_by_count || 0;
-    const hindex = author.summary_stats?.h_index || 0;
-    const i10    = author.summary_stats?.i10_index || 0;
-    document.getElementById('hindex').textContent     = hindex;
-    document.getElementById('totalCites').textContent = cites >= 1000
-      ? (cites/1000).toFixed(1)+'k' : cites;
-    document.getElementById('i10index').textContent   = i10;
-    document.getElementById('citesNote').innerHTML =
-      'Via <a href="https://openalex.org/authors/'+OPENALEX_ID+'" target="_blank" style="color:var(--accent);text-decoration:none;border-bottom:1px solid var(--border)">OpenAlex</a> · updates weekly';
-
-    // Also render topics from OpenAlex (much richer than ORCID keywords)
     const topics = author.topics || [];
     if (topics.length) renderTopicsFromOpenAlex(topics);
-  } catch {
-    document.getElementById('citesNote').textContent = 'Citations unavailable';
-  }
+  } catch { /* renderKeywords() falls back to ORCID keywords */ }
 }
 
 function renderTopicsFromOpenAlex(topics) {
@@ -1027,16 +1000,16 @@ async function fetchCollabAffiliation(name, orcidId) {
 
 /* ─────────────────────────────────────────────
    INIT — progressive loading
-   Phase 1: fetch summaries → render list + charts + citations
+   Phase 1: fetch summaries → render list + charts + topics
    Phase 2: fetch each work detail → enrich authors + keywords
    Phase 3: fetch collab affiliations → update countries
 ───────────────────────────────────────────── */
 async function init() {
   try {
-    // ── Phase 1: summaries + citations (parallel) ──
+    // ── Phase 1: summaries + topics (parallel) ──
     const [groups] = await Promise.all([
       fetchOrcid(),
-      fetchCitations(),
+      fetchTopics(),
     ]);
     allPubs = curate(groups.map(parseSummary).filter(Boolean));
     updateStats(allPubs);
