@@ -541,7 +541,34 @@ footer a:hover { color: var(--accent); border-color: var(--accent); }
    CONFIG
 ───────────────────────────────────────────── */
 const ORCID    = '0000-0003-2238-5522';
-const MY_NAMES = ['González, J', 'Gonzalez, J', 'González J', 'Gonz'];
+
+// ORCID lists some book chapters as journal articles: force the right type (DOI in lower case).
+const TYPE_BY_DOI = {
+  '10.1088/978-0-7503-1701-6ch5': 'book-chapter',
+};
+
+// Published papers still missing from ORCID. Each entry is ignored as soon as
+// its DOI appears in the ORCID record, so it can then be deleted from here.
+const MISSING_IN_ORCID = [
+  { doi: '10.1016/j.mtphys.2026.102295', year: '2026', journal: 'Materials Today Physics',
+    title: 'Chiral magnons and cycloidal phonons in altermagnetic CuF2 monolayer',
+    authors: ['A. M. León', 'M. F. Torreblanca', 'C. Autieri', 'J. W. González'] },
+  { doi: '10.1103/lw7s-dblp', year: '2026', journal: 'Physical Review B',
+    title: 'Antiferromagnetic spin dynamics revealed by an increase of effective magnetization in an exchange-coupled ferromagnet',
+    authors: ['C. González-Fuentes', 'R. L. Rodríguez-Suárez', 'S. Oyarzún', 'J. W. González', 'P. Landeros', 'R. A. Gallardo'] },
+  { doi: '10.1103/mmzh-r4w5', year: '2026', journal: 'Physical Review B',
+    title: 'Localization mechanisms in thick one-dimensional magnonic crystals with vertical material contrast',
+    authors: ['J. Flores-Farías', 'P. Contreras-Gallardo', 'J. W. González', 'R. Arias', 'R. A. Gallardo'] },
+  { doi: '10.1038/s41699-026-00698-x', year: '2026', journal: 'npj 2D Materials and Applications',
+    title: 'Anisotropic magnon transport in vanadium-doped Ti2C MXenes',
+    authors: ['F. Brevis', 'F. Dietrich', 'P. Díaz', 'E. Cisternas', 'E. Vogel', 'J. W. González', 'R. A. Gallardo', 'N. Vidal-Silva'] },
+  { doi: '10.1038/s41699-025-00648-z', year: '2026', journal: 'npj 2D Materials and Applications',
+    title: 'Engineering altermagnetism via layer shifts and spin order in bilayer MnPS3',
+    authors: ['J. W. González', 'T. Brumme', 'E. Suárez Morell', 'A. M. León'] },
+  { doi: '10.1016/j.rinp.2024.108057', year: '2024', journal: 'Results in Physics',
+    title: 'Nonreciprocal spin wave channeling in ferromagnetic/heavy-metal nanostrips',
+    authors: ['R. A. Gallardo', 'P. Alvarado-Seguel', 'F. Brevis', 'C. González-Fuentes', 'J. W. González', 'K. Lenz', 'J. Lindner', 'A. Roldán-Molina'] },
+];
 
 /* ─────────────────────────────────────────────
    STATE
@@ -598,18 +625,40 @@ function parseAuthorFromDetail(contributor) {
 }
 
 function parseSummary(g) {
-  const s = g['work-summary']?.[0];
+  const all = g['work-summary'] || [];
+  // Scopus records carry no author list, so use another source when there is one.
+  const s = all.find(w => !/scopus/i.test(w.source?.['source-name']?.value || '')) || all[0];
   if (!s) return null;
   const putCode = s['put-code'];
   const title   = s.title?.title?.value || 'Untitled';
   const year    = s['publication-date']?.year?.value || null;
   const type    = s.type || 'journal-article';
   const journal = s['journal-title']?.value || '';
-  const ids     = s['external-ids']?.['external-id'] || [];
+  const ids     = [s, ...all].flatMap(w => w['external-ids']?.['external-id'] || []);
   let doi = null;
   for (const id of ids) if (id['external-id-type'] === 'doi') { doi = id['external-id-value']; break; }
   const url = s.url?.value || (doi ? `https://doi.org/${doi}` : null);
   return { putCode, title, year, type, journal, doi, url, authors: [] };
+}
+
+const cleanDoi = d => (d || '').toLowerCase().replace(/^https?:\/\/(dx\.)?doi\.org\//, '').trim();
+const cleanText = t => (t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+// Fix types, add papers missing from ORCID and drop duplicates.
+function curate(pubs) {
+  pubs.forEach(p => { p.type = TYPE_BY_DOI[cleanDoi(p.doi)] || p.type; });
+  const inOrcid = new Set(pubs.map(p => cleanDoi(p.doi)).filter(Boolean));
+  const extra = MISSING_IN_ORCID.filter(p => !inOrcid.has(p.doi)).map(p => (
+    { putCode: null, type: 'journal-article', url: `https://doi.org/${p.doi}`, ...p }));
+  const seen = new Set();
+  return [...pubs, ...extra]
+    .sort((a, b) => (b.doi ? 1 : 0) - (a.doi ? 1 : 0))   // keep the copy that has a DOI
+    .filter(p => {
+      // The type is part of the key: a paper and a chapter may share title and year.
+      const key = [p.type, p.year, cleanText(p.title).replace(/[^a-z0-9]/g, '')].join('|');
+      return !seen.has(key) && seen.add(key);
+    })
+    .sort((a, b) => (b.year || 0) - (a.year || 0));
 }
 
 function enrichWithDetail(pub, detail) {
@@ -635,7 +684,9 @@ function enrichWithDetail(pub, detail) {
 }
 
 function isMe(a) {
-  return MY_NAMES.some(n => a.includes(n)) || /Gonz[aá]lez,?\s*J\.?\s*W/i.test(a);
+  // "González" plus an initial J, but not compound surnames such as González-Fuentes.
+  const n = cleanText(a);
+  return /\bgonzalez(?![-\w])/.test(n) && /\bj/.test(n);
 }
 
 /* ─────────────────────────────────────────────
@@ -987,8 +1038,7 @@ async function init() {
       fetchOrcid(),
       fetchCitations(),
     ]);
-    allPubs = groups.map(parseSummary).filter(Boolean)
-                    .sort((a,b) => (b.year||0)-(a.year||0));
+    allPubs = curate(groups.map(parseSummary).filter(Boolean));
     updateStats(allPubs);
     renderPubs();
     makeYearChart(allPubs);
@@ -1002,7 +1052,7 @@ async function init() {
     const BATCH = 5;
     for (let i = 0; i < allPubs.length; i += BATCH) {
       const batch = allPubs.slice(i, i+BATCH);
-      await Promise.all(batch.map(async pub => {
+      await Promise.all(batch.filter(pub => pub.putCode).map(async pub => {
         const detail = await fetchWorkDetail(pub.putCode);
         enrichWithDetail(pub, detail);
       }));
